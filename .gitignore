@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+data/*.tmp
+data/*.corrupt.bak
+data/settings.json
+data/save.json
+.DS_Store
