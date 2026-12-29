@@ -5,12 +5,14 @@ import pygame
 
 import settings
 from background import BackgroundRenderer
+from collectibles import CollectibleManager
 from fox import Fox
 from graphics_manager import GraphicsManager
 from keybinding_manager import KeybindingManager
 from obstacles import ObstacleSpawner
 from particles import ParticlePool
 from player import Player
+from powerups import PowerUpManager
 from save_system import SaveSystem
 from sprites import procedural
 from sprites.loader import SpriteLoader
@@ -42,6 +44,8 @@ class Game:
         self.player = Player()
         self.fox = Fox()
         self.spawner = ObstacleSpawner()
+        self.collectibles = CollectibleManager()
+        self.powerups = PowerUpManager()
         self.sprites = SpriteLoader()
         self.gfx = GraphicsManager("retro8")
         self.bg = BackgroundRenderer(self.sprites)
@@ -75,6 +79,8 @@ class Game:
         self.player.reset()
         self.fox.reset()
         self.spawner.reset()
+        self.collectibles.reset()
+        self.powerups.reset()
         self.particles.reset()
         self.bg.reset()
         stage = get_stage(start_stage_index)
@@ -190,7 +196,7 @@ class Game:
         base_speed = min(
             settings.MAX_SCROLL_SPEED,
             diff["start_speed"] + self.elapsed * settings.SPEED_RAMP_PER_SEC,
-        ) * stage_bonus
+        ) * stage_bonus * self.powerups.speed_multiplier
         self.scroll_speed = base_speed * speed_mult
         dx = self.scroll_speed * dt
         self.distance_px += dx
@@ -209,6 +215,43 @@ class Game:
         )
         self.player.update(dt, self.input_mgr)
         self.spawner.update(dt, self.scroll_speed, diff["gap_multiplier"], stage)
+
+        player_box = self.player.get_hitbox()
+        # Collectibles
+        got_coins = self.collectibles.update(
+            dt,
+            self.scroll_speed,
+            self.player.x,
+            self.player.draw_y,
+            player_box,
+            magnet_active=self.powerups.has_magnet,
+            double_coins=self.powerups.has_double_coins,
+            safe_lane=self.spawner.last_window_safe_lane,
+            obstacles=self.spawner.obstacles,
+        )
+        for coin, val in got_coins:
+            self.coins_this_run += val
+            self.score += val * 10
+            self.fox.on_coin_collected()
+            if self.gfx.particles_enabled:
+                self.particles.emit_sparkles(coin.x, coin.y)
+            self.particles.emit_text(f"+{val}", coin.x, coin.y - 6)
+
+        # Power-ups
+        picked = self.powerups.update(
+            dt,
+            self.scroll_speed,
+            player_box,
+            safe_lane=self.spawner.last_window_safe_lane,
+        )
+        for kind, _snd in picked:
+            col = settings.POWERUP_DEFS[kind]["color"]
+            if self.gfx.particles_enabled:
+                self.particles.emit_sparkles(self.player.x, self.player.draw_y - 12, color=col, count=12)
+            self.particles.emit_text(self.powerups.banner_message, self.player.x, self.player.draw_y - 26, color=col)
+            if kind == "fox_repellent":
+                self.fox.apply_repellent(push_back=150.0, duration=5.0)
+
         self.fox.update(
             dt,
             self.elapsed,
@@ -219,7 +262,6 @@ class Game:
         )
 
         # Collision check
-        player_box = self.player.get_hitbox()
         for obs in self.spawner.obstacles:
             if obs.hit:
                 continue
@@ -227,11 +269,22 @@ class Game:
                 if player_box.colliderect(obs.get_hitbox()):
                     if not self.player.is_invulnerable:
                         obs.hit = True
-                        self.player.trigger_hit()
-                        self.fox.on_player_hit(shielded=False)
-                        if self.fox.catching:
-                            self.catch_flash = 1.0
-                            break
+                        if self.powerups.consume_shield():
+                            self.player.invuln_timer = 0.6
+                            if self.gfx.particles_enabled:
+                                self.particles.emit_sparkles(self.player.x, self.player.draw_y - 10, color=(72, 224, 240), count=14)
+                            self.particles.emit_text("Shield Broken!", self.player.x, self.player.draw_y - 24, color=(72, 224, 240))
+                        else:
+                            self.player.trigger_hit()
+                            if self.gfx.particles_enabled:
+                                if obs.kind == "water_pit":
+                                    self.particles.emit_mud_splash(self.player.x, self.player.ground_y)
+                                else:
+                                    self.particles.emit_dust(self.player.x, self.player.ground_y)
+                            self.fox.on_player_hit(shielded=False)
+                            if self.fox.catching:
+                                self.catch_flash = 1.0
+                                break
 
         self.input_mgr.begin_frame()
 
@@ -286,6 +339,11 @@ class Game:
                     d_scaled = pygame.transform.scale(d_spr, (int(d_spr.get_width() * sx), int(d_spr.get_height() * sy)))
                     surf.blit(d_scaled, (int(obj.x * sx - d_scaled.get_width() / 2), int(obj.draw_y * sy - d_scaled.get_height())))
 
+        self.collectibles.draw(surf, sx, sy, self.gfx.mode, self.sprites)
+        self.powerups.draw(surf, sx, sy, self.gfx.mode, self.sprites)
+        if self.powerups.has_shield:
+            rad = max(10, int(14 * (sx + sy) * 0.5))
+            pygame.draw.circle(surf, (72, 224, 240), (int(self.player.x * sx), int((self.player.draw_y - 11) * sy)), rad, max(1, int(sx)))
         self.particles.draw(surf, sx, sy, self.gfx.mode, self.font_small)
 
         if self.catch_flash > 0.0:
