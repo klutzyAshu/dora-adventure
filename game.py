@@ -9,6 +9,7 @@ from keybinding_manager import KeybindingManager
 from obstacles import ObstacleSpawner
 from player import Player
 from sprites.loader import SpriteLoader
+from stages import get_stage
 from ui import SafeFont
 
 
@@ -134,7 +135,7 @@ class Game:
         self.score += dx * 0.1
 
         self.player.update(dt, self.input_mgr)
-        self.spawner.update(dt, self.scroll_speed, diff["gap_multiplier"])
+        self.spawner.update(dt, self.scroll_speed, diff["gap_multiplier"], get_stage(0))
         self.fox.update(
             dt,
             self.elapsed,
