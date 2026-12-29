@@ -51,23 +51,26 @@ def main(argv: list[str] | None = None) -> int:
             game.start_new_run()
             dt = 1.0 / settings.TARGET_FPS
             for frame in range(600):
-                # Exercise controls during smoke test
-                if frame == 30:
+                # Exercise controls during smoke test (after stage intro finishes)
+                if frame == 180:
                     game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=game.input_mgr.get_key("jump")))
-                elif frame == 35:
+                elif frame == 185:
                     game.handle_event(pygame.event.Event(pygame.KEYUP, key=game.input_mgr.get_key("jump")))
-                elif frame == 90:
+                elif frame == 240:
                     game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=game.input_mgr.get_key("left")))
-                elif frame == 95:
+                elif frame == 245:
                     game.handle_event(pygame.event.Event(pygame.KEYUP, key=game.input_mgr.get_key("left")))
-                elif frame == 150:
+                elif frame == 300:
                     game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=game.input_mgr.get_key("slide")))
-                elif frame == 155:
+                elif frame == 305:
                     game.handle_event(pygame.event.Event(pygame.KEYUP, key=game.input_mgr.get_key("slide")))
-                elif frame == 210:
+                elif frame == 360:
                     game.handle_event(pygame.event.Event(pygame.KEYDOWN, key=game.input_mgr.get_key("right")))
-                elif frame == 215:
+                elif frame == 365:
                     game.handle_event(pygame.event.Event(pygame.KEYUP, key=game.input_mgr.get_key("right")))
+                elif frame == 420:
+                    # Exercise stage progression across stages without crashing
+                    game.force_distance(420.0)
                 for event in pygame.event.get():
                     game.handle_event(event)
                 game.update(dt)

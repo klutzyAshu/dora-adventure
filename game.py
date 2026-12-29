@@ -11,9 +11,10 @@ from keybinding_manager import KeybindingManager
 from obstacles import ObstacleSpawner
 from particles import ParticlePool
 from player import Player
+from save_system import SaveSystem
 from sprites import procedural
 from sprites.loader import SpriteLoader
-from stages import get_stage
+from stages import STAGES, get_stage, stage_for_distance
 from ui import SafeFont
 
 
@@ -45,7 +46,15 @@ class Game:
         self.gfx = GraphicsManager("retro8")
         self.bg = BackgroundRenderer(self.sprites)
         self.particles = ParticlePool()
+        self.save_sys = SaveSystem()
         self.stage_index: int = 0
+        self.loop_count: int = 0
+        self.stage_diff_mult: float = 1.0
+        self.stage_intro_timer: float = 0.0
+        self.stage_intro_duration: float = 2.5
+        self.stage_wipe_progress: float = 1.0
+        self.new_record: bool = False
+        self.coins_this_run: int = 0
 
         self.difficulty_key = "normal"
         self.game_speed_key = "normal"
@@ -62,18 +71,48 @@ class Game:
         self.font_med = SafeFont(22)
         self.font_title = SafeFont(32)
 
-    def start_new_run(self) -> None:
+    def start_new_run(self, start_stage_index: int = 0) -> None:
         self.player.reset()
         self.fox.reset()
         self.spawner.reset()
+        self.particles.reset()
+        self.bg.reset()
+        stage = get_stage(start_stage_index)
+        self.stage_index = stage.index
+        self.loop_count = 0
+        self.stage_diff_mult = stage.difficulty_mult
         self.score = 0.0
-        self.distance_px = 0.0
+        self.distance_px = float(stage.unlock_m) * settings.PIXELS_PER_METER
         self.elapsed = 0.0
         self.scroll_offset = 0.0
         self.catch_flash = 0.0
+        self.coins_this_run = 0
+        self.new_record = False
         diff = settings.DIFFICULTIES[self.difficulty_key]
-        self.scroll_speed = diff["start_speed"]
-        self.state = self.STATE_PLAYING
+        self.scroll_speed = diff["start_speed"] * (1.0 + self.stage_index * settings.STAGE_SPEED_BONUS)
+        self._begin_stage_intro()
+
+    def _begin_stage_intro(self) -> None:
+        self.stage_intro_timer = self.stage_intro_duration
+        self.stage_wipe_progress = 0.0
+        self.state = self.STATE_STAGE_INTRO
+
+    def force_distance(self, distance_m: float) -> None:
+        """Test/debug hook to jump directly to any distance and trigger stage progression."""
+        self.distance_px = max(0.0, distance_m * settings.PIXELS_PER_METER)
+        self._check_stage_progression()
+
+    def _check_stage_progression(self) -> None:
+        dist_m = self.distance_px / settings.PIXELS_PER_METER
+        new_idx, new_loop, new_mult = stage_for_distance(dist_m)
+        self.stage_diff_mult = new_mult
+        if new_idx != self.stage_index or new_loop != self.loop_count:
+            prev_stage = get_stage(self.stage_index)
+            self.stage_index = new_idx
+            self.loop_count = new_loop
+            self.bg.trigger_crossfade(prev_stage)
+            self.save_sys.unlock_stage(new_idx)
+            self._begin_stage_intro()
 
     def handle_event(self, event: pygame.event.Event) -> None:
         if event.type == pygame.QUIT:
@@ -108,6 +147,19 @@ class Game:
 
     def update(self, dt: float) -> None:
         dt = max(0.0, min(dt, 0.05))
+        if self.state == self.STATE_STAGE_INTRO:
+            self.stage_intro_timer -= dt
+            self.stage_wipe_progress = min(1.0, self.stage_wipe_progress + dt / 0.5)
+            self.bg.update(dt, self.scroll_speed * 0.6)
+            stage = get_stage(self.stage_index)
+            self.particles.update(dt, stage.particle_type, self.scroll_speed * 0.6, enabled=self.gfx.particles_enabled, low_end=self.low_end)
+            self.player.anim_time += dt
+            self.fox.anim_time += dt
+            if self.stage_intro_timer <= 0.0:
+                self.state = self.STATE_PLAYING
+            self.input_mgr.begin_frame()
+            return
+
         if self.state != self.STATE_PLAYING:
             self.input_mgr.begin_frame()
             return
@@ -121,26 +173,30 @@ class Game:
                 dt,
                 self.elapsed,
                 self.scroll_speed,
-                diff["fox_speed_mult"],
+                diff["fox_speed_mult"] * self.stage_diff_mult,
                 diff["fox_catchup_mult"],
                 speed_mult,
             )
             if self.fox.catch_complete:
-                self.high_score = max(self.high_score, int(self.score))
+                dist_m = self.distance_px / settings.PIXELS_PER_METER
+                self.new_record = self.save_sys.record_run(int(self.score), dist_m, self.coins_this_run)
+                self.high_score = self.save_sys.high_score
                 self.state = self.STATE_GAME_OVER
             self.input_mgr.begin_frame()
             return
 
         self.elapsed += dt
+        stage_bonus = 1.0 + self.stage_index * settings.STAGE_SPEED_BONUS
         base_speed = min(
             settings.MAX_SCROLL_SPEED,
             diff["start_speed"] + self.elapsed * settings.SPEED_RAMP_PER_SEC,
-        )
+        ) * stage_bonus
         self.scroll_speed = base_speed * speed_mult
         dx = self.scroll_speed * dt
         self.distance_px += dx
         self.scroll_offset = (self.scroll_offset + dx) % 32.0
         self.score += dx * 0.1
+        self._check_stage_progression()
 
         self.bg.update(dt, self.scroll_speed)
         stage = get_stage(self.stage_index)
@@ -261,6 +317,24 @@ class Game:
             sub = self.font_small.render("ESC/ENTER: Resume  R: Restart", self.gfx.mode == "modern", settings.COLOR_UI_ACCENT)
             surf.blit(txt, txt.get_rect(center=(rw // 2, int(78 * sy))))
             surf.blit(sub, sub.get_rect(center=(rw // 2, int(104 * sy))))
+        elif self.state == self.STATE_STAGE_INTRO:
+            t = 1.0 - max(0.0, self.stage_intro_timer / self.stage_intro_duration)
+            slide_in = min(1.0, t / 0.25)
+            fade_out = 1.0 if t < 0.72 else max(0.0, 1.0 - (t - 0.72) / 0.28)
+            banner_w = int(rw * 0.68)
+            banner_h = int(42 * sy)
+            bx = int(-banner_w + (rw / 2 + banner_w / 2) * (slide_in * (2.0 - slide_in)))
+            by = int(rh * 0.30 - banner_h / 2)
+            banner = pygame.Surface((banner_w, banner_h), pygame.SRCALPHA)
+            banner.fill((16, 20, 32, int(215 * fade_out)))
+            pygame.draw.rect(banner, (*stage.accent_color, int(255 * fade_out)), banner.get_rect(), max(1, int(2 * sx * 0.6)))
+            title_lbl = f"Stage {stage.index + 1}: {stage.name}"
+            if self.loop_count > 0:
+                title_lbl += f" (Loop {self.loop_count})"
+            t_surf = self.font_med.render(title_lbl, self.gfx.mode == "modern", stage.accent_color)
+            t_surf.set_alpha(int(255 * fade_out))
+            banner.blit(t_surf, t_surf.get_rect(center=(banner_w // 2, banner_h // 2)))
+            surf.blit(banner, (bx, by))
         elif self.state == self.STATE_GAME_OVER:
             overlay = pygame.Surface((rw, rh), pygame.SRCALPHA)
             overlay.fill((40, 10, 16, 185))
