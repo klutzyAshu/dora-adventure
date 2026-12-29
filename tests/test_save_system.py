@@ -2,7 +2,9 @@
 import json
 from pathlib import Path
 
+from audio import STAGE_MELODIES, AudioManager, _make_wav_bytes, _synth_notes, _synth_sweep
 from save_system import SaveSystem
+from settings_manager import SettingsManager
 from stages import STAGES, stage_for_distance
 
 
@@ -61,3 +63,56 @@ def test_stage_progression_and_looping() -> None:
     assert idx2 == 1
     assert loop_cnt2 == 2
     assert abs(mult2 - STAGES[1].difficulty_mult * 1.20) < 1e-6
+
+
+def test_settings_reset_does_not_touch_save_json(tmp_path: Path) -> None:
+    save_path = tmp_path / "save.json"
+    cfg_path = tmp_path / "settings.json"
+    sv = SaveSystem(save_path)
+    sv.record_run(score=2500, distance_m=1100.0, coins=77)
+    sv.unlock_stage(2)
+
+    sm = SettingsManager(cfg_path)
+    sm.set_working("graphics", "mode", "modern")
+    sm.set_working("audio", "master", 30)
+    assert sm.is_dirty() is True
+    sm.cancel()
+    assert sm.is_dirty() is False
+    assert sm.saved["graphics"]["mode"] == "retro8"
+
+    sm.set_working("gameplay", "difficulty", "hard")
+    sm.apply()
+    assert sm.saved["gameplay"]["difficulty"] == "hard"
+
+    # Reset settings defaults must NEVER modify save.json
+    sm.reset_defaults()
+    assert sm.saved["gameplay"]["difficulty"] == "normal"
+
+    sv_reloaded = SaveSystem(save_path)
+    assert sv_reloaded.high_score == 2500
+    assert sv_reloaded.best_distance == 1100.0
+    assert sv_reloaded.total_coins == 77
+    assert sv_reloaded.unlocked_stages == [0, 1, 2] or sv_reloaded.unlocked_stages == [0, 2]
+
+
+def test_settings_corrupt_json_and_audio_procedural(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "settings.json"
+    cfg_path.write_text("{corrupt", encoding="utf-8")
+    sm = SettingsManager(cfg_path)
+    assert (tmp_path / "settings.json.corrupt.bak").is_file()
+    assert sm.saved["graphics"]["mode"] == "retro8"
+
+    # Procedural audio synth produces valid RIFF WAV buffers for all stages & SFX
+    for stage_id, (notes, wtype) in STAGE_MELODIES.items():
+        buf = _make_wav_bytes(_synth_notes(notes, wtype))
+        assert buf.getvalue()[:4] == b"RIFF", f"Bad WAV for {stage_id}"
+    sfx_buf = _make_wav_bytes(_synth_sweep(260, 620, 0.1, "square"))
+    assert sfx_buf.getvalue()[:4] == b"RIFF"
+
+    # AudioManager never crashes even without mixer device; mute preserves stored volume
+    audio = AudioManager(assets_dir=tmp_path)
+    audio.apply_settings({"master": 40, "music": 50, "sfx": 60, "mute": True})
+    assert audio.muted is True
+    assert audio.master == 0.4
+    audio.play_music("jungle")
+    audio.play_sfx("jump", "sfx")
