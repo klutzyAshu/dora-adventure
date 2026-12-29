@@ -4,9 +4,11 @@ from __future__ import annotations
 import pygame
 
 import settings
+from fox import Fox
 from keybinding_manager import KeybindingManager
 from obstacles import ObstacleSpawner
 from player import Player
+from sprites.loader import SpriteLoader
 from ui import SafeFont
 
 
@@ -32,7 +34,9 @@ class Game:
         self.logical_surface = pygame.Surface((settings.INTERNAL_WIDTH, settings.INTERNAL_HEIGHT))
         self.input_mgr = KeybindingManager()
         self.player = Player()
+        self.fox = Fox()
         self.spawner = ObstacleSpawner()
+        self.sprites = SpriteLoader()
 
         self.difficulty_key = "normal"
         self.game_speed_key = "normal"
@@ -41,10 +45,9 @@ class Game:
         self.distance_px: float = 0.0
         self.elapsed: float = 0.0
         self.scroll_speed: float = settings.DIFFICULTIES[self.difficulty_key]["start_speed"]
-        self.hits_taken: int = 0
-        self.max_hits_phase1: int = 3
         self.high_score: int = 0
         self.scroll_offset: float = 0.0
+        self.catch_flash: float = 0.0
 
         self.font_small = SafeFont(14)
         self.font_med = SafeFont(22)
@@ -52,12 +55,13 @@ class Game:
 
     def start_new_run(self) -> None:
         self.player.reset()
+        self.fox.reset()
         self.spawner.reset()
         self.score = 0.0
         self.distance_px = 0.0
         self.elapsed = 0.0
-        self.hits_taken = 0
         self.scroll_offset = 0.0
+        self.catch_flash = 0.0
         diff = settings.DIFFICULTIES[self.difficulty_key]
         self.scroll_speed = diff["start_speed"]
         self.state = self.STATE_PLAYING
@@ -102,6 +106,22 @@ class Game:
         diff = settings.DIFFICULTIES[self.difficulty_key]
         speed_mult = settings.GAME_SPEEDS[self.game_speed_key]
 
+        if self.fox.catching:
+            self.catch_flash = max(0.0, self.catch_flash - dt * 1.4)
+            self.fox.update(
+                dt,
+                self.elapsed,
+                self.scroll_speed,
+                diff["fox_speed_mult"],
+                diff["fox_catchup_mult"],
+                speed_mult,
+            )
+            if self.fox.catch_complete:
+                self.high_score = max(self.high_score, int(self.score))
+                self.state = self.STATE_GAME_OVER
+            self.input_mgr.begin_frame()
+            return
+
         self.elapsed += dt
         base_speed = min(
             settings.MAX_SCROLL_SPEED,
@@ -115,6 +135,14 @@ class Game:
 
         self.player.update(dt, self.input_mgr)
         self.spawner.update(dt, self.scroll_speed, diff["gap_multiplier"])
+        self.fox.update(
+            dt,
+            self.elapsed,
+            self.scroll_speed,
+            diff["fox_speed_mult"],
+            diff["fox_catchup_mult"],
+            speed_mult,
+        )
 
         # Collision check
         player_box = self.player.get_hitbox()
@@ -126,10 +154,9 @@ class Game:
                     if not self.player.is_invulnerable:
                         obs.hit = True
                         self.player.trigger_hit()
-                        self.hits_taken += 1
-                        if self.hits_taken >= self.max_hits_phase1:
-                            self.high_score = max(self.high_score, int(self.score))
-                            self.state = self.STATE_GAME_OVER
+                        self.fox.on_player_hit(shielded=False)
+                        if self.fox.catching:
+                            self.catch_flash = 1.0
                             break
 
         self.input_mgr.begin_frame()
@@ -151,38 +178,47 @@ class Game:
                 pygame.draw.line(surf, (94, 148, 72), (dash_x, lane_y + 1), (dash_x + 12, lane_y + 1), 1)
                 dash_x += 32
 
-        # Draw obstacles and player sorted by lane Y
+        # Draw obstacles, fox, and player sorted by lane Y
         draw_items = []
         for obs in self.spawner.obstacles:
             draw_items.append((settings.LANE_Y[obs.lane], "obs", obs))
+        draw_items.append((self.player.ground_y - 0.05, "fox", self.fox))
         draw_items.append((self.player.ground_y + 0.1, "player", self.player))
         draw_items.sort(key=lambda item: item[0])
 
         for _, kind, obj in draw_items:
             if kind == "obs":
                 rect = obj.get_hitbox()
-                color = (160, 70, 50) if obj.elevated else obj.color
-                pygame.draw.rect(surf, color, rect)
-                pygame.draw.rect(surf, settings.COLOR_BLACK, rect, 1)
+                spr = self.sprites.get_obstacle_sprite(obj.kind, scale=1)
+                if spr is not None:
+                    scaled_spr = pygame.transform.scale(spr, (rect.width, rect.height))
+                    surf.blit(scaled_spr, rect.topleft)
+                else:
+                    color = (160, 70, 50) if obj.elevated else obj.color
+                    pygame.draw.rect(surf, color, rect)
+                    pygame.draw.rect(surf, settings.COLOR_BLACK, rect, 1)
+            elif kind == "fox":
+                fx = obj.get_screen_x(self.player.x)
+                fy = self.player.ground_y - obj.get_hop_offset()
+                pygame.draw.ellipse(surf, (24, 34, 24), (int(fx - 9), int(self.player.ground_y - 2), 18, 4))
+                f_spr = self.sprites.get_fox_frame(obj.state, obj.get_frame_index(), scale=1)
+                surf.blit(f_spr, (int(fx - f_spr.get_width() / 2), int(fy - f_spr.get_height())))
             else:
                 pygame.draw.ellipse(surf, (24, 34, 24), obj.get_shadow_rect())
-                hb = obj.get_hitbox()
-                visual_h = int(settings.PLAYER_HEIGHT * (0.5 if obj.is_sliding else 1.0))
-                visual_rect = pygame.Rect(
-                    int(obj.x - settings.PLAYER_WIDTH / 2),
-                    int(obj.draw_y - visual_h),
-                    settings.PLAYER_WIDTH,
-                    visual_h,
-                )
-                color = settings.COLOR_WHITE if int(obj.hit_flash * 16) % 2 == 1 else settings.COLOR_DORA_DEFAULT
-                pygame.draw.rect(surf, color, visual_rect)
-                pygame.draw.rect(surf, settings.COLOR_BLACK, visual_rect, 1)
-                # Subtle inner hitbox debug tint only during early test? No, keep crisp.
-                _ = hb
+                d_spr = self.sprites.get_dora_frame(obj.state, obj.get_frame_index(), scale=1)
+                if int(obj.hit_flash * 16) % 2 == 1:
+                    d_spr = d_spr.copy()
+                    d_spr.fill((255, 255, 255, 160), special_flags=pygame.BLEND_RGB_ADD)
+                surf.blit(d_spr, (int(obj.x - d_spr.get_width() / 2), int(obj.draw_y - d_spr.get_height())))
+
+        if self.catch_flash > 0.0:
+            flash = pygame.Surface((settings.INTERNAL_WIDTH, settings.INTERNAL_HEIGHT), pygame.SRCALPHA)
+            flash.fill((255, 230, 210, int(190 * self.catch_flash)))
+            surf.blit(flash, (0, 0))
 
         # HUD
         dist_m = int(self.distance_px / settings.PIXELS_PER_METER)
-        hud_text = f"Score: {int(self.score)}  Dist: {dist_m}m  Hits: {self.hits_taken}/{self.max_hits_phase1}"
+        hud_text = f"Score: {int(self.score)}  Dist: {dist_m}m  Fox: {int(self.fox.danger)}%"
         surf.blit(self.font_small.render(hud_text, True, settings.COLOR_WHITE), (6, 4))
 
         if self.state == self.STATE_MENU:
