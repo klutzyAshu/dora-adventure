@@ -81,7 +81,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         while game.running:
-            dt = clock.tick(settings.TARGET_FPS) / 1000.0
+            fps_cap = game.display_mgr.fps_limit
+            dt = clock.tick(fps_cap if fps_cap > 0 else 0) / 1000.0
             for event in pygame.event.get():
                 game.handle_event(event)
             game.update(dt)
