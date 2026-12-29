@@ -794,6 +794,13 @@ class Game:
         labels = ["Play", "Stage Select", "How to Play", "Settings", "Quit"]
         bw, bh, gap = int(rw * 0.36), max(16, int(rh * 0.085)), max(4, int(rh * 0.025))
         self._btn_rects = ui.draw_button_list(surf, labels, self.menu_idx, rw // 2, int(rh * 0.34), bw, bh, gap, font_sm, theme)
+        # Compact bottom hint showing high score and current mode
+        foot = font_sm.render(
+            f"Best: {self.save_sys.high_score}   Mode: {settings.GRAPHICS_MODES[self.gfx.mode]['label']}",
+            theme.antialias,
+            theme.muted,
+        )
+        surf.blit(foot, foot.get_rect(midbottom=(rw // 2, rh - max(4, int(rh * 0.025)))))
 
     def _draw_stage_select(self, surf: pygame.Surface, theme: ui.UITheme, font_sm, font_md) -> None:
         rw, rh = surf.get_size()
@@ -860,11 +867,12 @@ class Game:
             surf.blit(v_s, (rr.right - v_s.get_width() - 6, rr.centery - v_s.get_height() // 2))
             self._row_rects.append(rr)
 
-        # Footer: Apply / Cancel / Reset
+        # Footer: Apply / Cancel(Back) / Reset
         fw = panel.width // 3 - 12
         fh = max(16, int(rh * 0.075))
         fy = panel.bottom - fh - 8
-        for i, flbl in enumerate(("Apply", "Cancel", "Reset")):
+        mid_lbl = "Cancel" if self.settings_mgr.is_dirty() else "Back"
+        for i, flbl in enumerate(("Apply", mid_lbl, "Reset")):
             fr = pygame.Rect(panel.left + 10 + i * (fw + 8), fy, fw, fh)
             pygame.draw.rect(surf, theme.btn_bg, fr, border_radius=theme.radius)
             pygame.draw.rect(surf, theme.accent if i == 0 else theme.border, fr, 1, border_radius=theme.radius)
