@@ -4,10 +4,14 @@ from __future__ import annotations
 import pygame
 
 import settings
+from background import BackgroundRenderer
 from fox import Fox
+from graphics_manager import GraphicsManager
 from keybinding_manager import KeybindingManager
 from obstacles import ObstacleSpawner
+from particles import ParticlePool
 from player import Player
+from sprites import procedural
 from sprites.loader import SpriteLoader
 from stages import get_stage
 from ui import SafeFont
@@ -38,6 +42,10 @@ class Game:
         self.fox = Fox()
         self.spawner = ObstacleSpawner()
         self.sprites = SpriteLoader()
+        self.gfx = GraphicsManager("retro8")
+        self.bg = BackgroundRenderer(self.sprites)
+        self.particles = ParticlePool()
+        self.stage_index: int = 0
 
         self.difficulty_key = "normal"
         self.game_speed_key = "normal"
@@ -134,8 +142,17 @@ class Game:
         self.scroll_offset = (self.scroll_offset + dx) % 32.0
         self.score += dx * 0.1
 
+        self.bg.update(dt, self.scroll_speed)
+        stage = get_stage(self.stage_index)
+        self.particles.update(
+            dt,
+            stage.particle_type,
+            self.scroll_speed,
+            enabled=self.gfx.particles_enabled,
+            low_end=self.low_end,
+        )
         self.player.update(dt, self.input_mgr)
-        self.spawner.update(dt, self.scroll_speed, diff["gap_multiplier"], get_stage(0))
+        self.spawner.update(dt, self.scroll_speed, diff["gap_multiplier"], stage)
         self.fox.update(
             dt,
             self.elapsed,
@@ -163,21 +180,10 @@ class Game:
         self.input_mgr.begin_frame()
 
     def render(self) -> None:
-        surf = self.logical_surface
-        surf.fill(settings.COLOR_SKY_DEFAULT)
-
-        # Ground track and three lane dividers
-        pygame.draw.rect(
-            surf,
-            settings.COLOR_GROUND_DEFAULT,
-            (0, settings.PATH_TOP_Y, settings.INTERNAL_WIDTH, settings.INTERNAL_HEIGHT - settings.PATH_TOP_Y),
-        )
-        for lane_y in settings.LANE_Y:
-            pygame.draw.line(surf, settings.COLOR_LANE_LINE, (0, lane_y), (settings.INTERNAL_WIDTH, lane_y), 1)
-            dash_x = -int(self.scroll_offset)
-            while dash_x < settings.INTERNAL_WIDTH:
-                pygame.draw.line(surf, (94, 148, 72), (dash_x, lane_y + 1), (dash_x + 12, lane_y + 1), 1)
-                dash_x += 32
+        surf = self.gfx.get_render_surface(self.screen.get_size())
+        sx, sy = self.gfx.get_scales(surf.get_size())
+        stage = get_stage(self.stage_index)
+        self.bg.draw(surf, stage, mode=self.gfx.mode, low_end=self.low_end)
 
         # Draw obstacles, fox, and player sorted by lane Y
         draw_items = []
@@ -190,72 +196,85 @@ class Game:
         for _, kind, obj in draw_items:
             if kind == "obs":
                 rect = obj.get_hitbox()
-                spr = self.sprites.get_obstacle_sprite(obj.kind, scale=1)
-                if spr is not None:
-                    scaled_spr = pygame.transform.scale(spr, (rect.width, rect.height))
-                    surf.blit(scaled_spr, rect.topleft)
+                srect = pygame.Rect(int(rect.x * sx), int(rect.y * sy), max(2, int(rect.w * sx)), max(2, int(rect.h * sy)))
+                if self.gfx.mode == "modern":
+                    pygame.draw.rect(surf, obj.color, srect, border_radius=max(2, int(3 * sy)))
+                    pygame.draw.rect(surf, settings.COLOR_BLACK, srect, max(1, int(sx * 0.6)), border_radius=max(2, int(3 * sy)))
                 else:
-                    color = (160, 70, 50) if obj.elevated else obj.color
-                    pygame.draw.rect(surf, color, rect)
-                    pygame.draw.rect(surf, settings.COLOR_BLACK, rect, 1)
+                    spr = self.sprites.get_obstacle_sprite(obj.kind, scale=1)
+                    if spr is not None:
+                        scaled_spr = pygame.transform.scale(spr, srect.size)
+                        surf.blit(scaled_spr, srect.topleft)
+                    else:
+                        procedural.draw_missing_placeholder(surf, srect, obj.color)
             elif kind == "fox":
                 fx = obj.get_screen_x(self.player.x)
                 fy = self.player.ground_y - obj.get_hop_offset()
-                pygame.draw.ellipse(surf, (24, 34, 24), (int(fx - 9), int(self.player.ground_y - 2), 18, 4))
-                f_spr = self.sprites.get_fox_frame(obj.state, obj.get_frame_index(), scale=1)
-                surf.blit(f_spr, (int(fx - f_spr.get_width() / 2), int(fy - f_spr.get_height())))
+                pygame.draw.ellipse(surf, (24, 34, 24), (int((fx - 9) * sx), int((self.player.ground_y - 2) * sy), int(18 * sx), max(2, int(4 * sy))))
+                if self.gfx.mode == "modern":
+                    procedural.draw_modern_fox(surf, fx * sx, fy * sy, obj.state, obj.get_frame_index(), (sx + sy) * 0.5)
+                else:
+                    f_spr = self.sprites.get_fox_frame(obj.state, obj.get_frame_index(), scale=1)
+                    f_scaled = pygame.transform.scale(f_spr, (int(f_spr.get_width() * sx), int(f_spr.get_height() * sy)))
+                    surf.blit(f_scaled, (int(fx * sx - f_scaled.get_width() / 2), int(fy * sy - f_scaled.get_height())))
             else:
-                pygame.draw.ellipse(surf, (24, 34, 24), obj.get_shadow_rect())
-                d_spr = self.sprites.get_dora_frame(obj.state, obj.get_frame_index(), scale=1)
-                if int(obj.hit_flash * 16) % 2 == 1:
-                    d_spr = d_spr.copy()
-                    d_spr.fill((255, 255, 255, 160), special_flags=pygame.BLEND_RGB_ADD)
-                surf.blit(d_spr, (int(obj.x - d_spr.get_width() / 2), int(obj.draw_y - d_spr.get_height())))
+                sh = obj.get_shadow_rect()
+                pygame.draw.ellipse(surf, (24, 34, 24), (int(sh.x * sx), int(sh.y * sy), max(4, int(sh.w * sx)), max(2, int(sh.h * sy))))
+                if self.gfx.mode == "modern":
+                    procedural.draw_modern_dora(surf, obj.x * sx, obj.draw_y * sy, obj.state, obj.get_frame_index(), (sx + sy) * 0.5, int(obj.hit_flash * 16) % 2 == 1)
+                else:
+                    d_spr = self.sprites.get_dora_frame(obj.state, obj.get_frame_index(), scale=1)
+                    if int(obj.hit_flash * 16) % 2 == 1:
+                        d_spr = d_spr.copy()
+                        d_spr.fill((255, 255, 255, 160), special_flags=pygame.BLEND_RGB_ADD)
+                    d_scaled = pygame.transform.scale(d_spr, (int(d_spr.get_width() * sx), int(d_spr.get_height() * sy)))
+                    surf.blit(d_scaled, (int(obj.x * sx - d_scaled.get_width() / 2), int(obj.draw_y * sy - d_scaled.get_height())))
+
+        self.particles.draw(surf, sx, sy, self.gfx.mode, self.font_small)
 
         if self.catch_flash > 0.0:
-            flash = pygame.Surface((settings.INTERNAL_WIDTH, settings.INTERNAL_HEIGHT), pygame.SRCALPHA)
+            flash = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
             flash.fill((255, 230, 210, int(190 * self.catch_flash)))
             surf.blit(flash, (0, 0))
 
         # HUD
         dist_m = int(self.distance_px / settings.PIXELS_PER_METER)
         hud_text = f"Score: {int(self.score)}  Dist: {dist_m}m  Fox: {int(self.fox.danger)}%"
-        surf.blit(self.font_small.render(hud_text, True, settings.COLOR_WHITE), (6, 4))
+        surf.blit(self.font_small.render(hud_text, self.gfx.mode == "modern", settings.COLOR_WHITE), (int(6 * sx), int(4 * sy)))
 
+        rw, rh = surf.get_size()
         if self.state == self.STATE_MENU:
-            overlay = pygame.Surface((settings.INTERNAL_WIDTH, settings.INTERNAL_HEIGHT), pygame.SRCALPHA)
-            overlay.fill((12, 16, 26, 170))
+            overlay = pygame.Surface((rw, rh), pygame.SRCALPHA)
+            overlay.fill((12, 16, 26, 150))
             surf.blit(overlay, (0, 0))
-            title = self.font_med.render("Dora's Adventure", True, settings.COLOR_UI_ACCENT)
-            sub = self.font_small.render("Press ENTER to Start", True, settings.COLOR_WHITE)
-            hint = self.font_small.render(self.input_mgr.get_inline_hint(), True, (210, 214, 224))
-            surf.blit(title, title.get_rect(center=(settings.INTERNAL_WIDTH // 2, 68)))
-            surf.blit(sub, sub.get_rect(center=(settings.INTERNAL_WIDTH // 2, 100)))
-            surf.blit(hint, hint.get_rect(center=(settings.INTERNAL_WIDTH // 2, 124)))
+            title = self.font_med.render("Dora's Adventure", self.gfx.mode == "modern", settings.COLOR_UI_ACCENT)
+            sub = self.font_small.render("Press ENTER to Start", self.gfx.mode == "modern", settings.COLOR_WHITE)
+            hint = self.font_small.render(self.input_mgr.get_inline_hint(), self.gfx.mode == "modern", (210, 214, 224))
+            surf.blit(title, title.get_rect(center=(rw // 2, int(68 * sy))))
+            surf.blit(sub, sub.get_rect(center=(rw // 2, int(100 * sy))))
+            surf.blit(hint, hint.get_rect(center=(rw // 2, int(124 * sy))))
         elif self.state == self.STATE_PAUSED:
-            overlay = pygame.Surface((settings.INTERNAL_WIDTH, settings.INTERNAL_HEIGHT), pygame.SRCALPHA)
+            overlay = pygame.Surface((rw, rh), pygame.SRCALPHA)
             overlay.fill((12, 16, 26, 160))
             surf.blit(overlay, (0, 0))
-            txt = self.font_med.render("PAUSED", True, settings.COLOR_WHITE)
-            sub = self.font_small.render("ESC/ENTER: Resume  R: Restart", True, settings.COLOR_UI_ACCENT)
-            surf.blit(txt, txt.get_rect(center=(settings.INTERNAL_WIDTH // 2, 78)))
-            surf.blit(sub, sub.get_rect(center=(settings.INTERNAL_WIDTH // 2, 104)))
+            txt = self.font_med.render("PAUSED", self.gfx.mode == "modern", settings.COLOR_WHITE)
+            sub = self.font_small.render("ESC/ENTER: Resume  R: Restart", self.gfx.mode == "modern", settings.COLOR_UI_ACCENT)
+            surf.blit(txt, txt.get_rect(center=(rw // 2, int(78 * sy))))
+            surf.blit(sub, sub.get_rect(center=(rw // 2, int(104 * sy))))
         elif self.state == self.STATE_GAME_OVER:
-            overlay = pygame.Surface((settings.INTERNAL_WIDTH, settings.INTERNAL_HEIGHT), pygame.SRCALPHA)
+            overlay = pygame.Surface((rw, rh), pygame.SRCALPHA)
             overlay.fill((40, 10, 16, 185))
             surf.blit(overlay, (0, 0))
-            txt = self.font_med.render("GAME OVER", True, settings.COLOR_DANGER_HIGH)
+            txt = self.font_med.render("GAME OVER", self.gfx.mode == "modern", settings.COLOR_DANGER_HIGH)
             stats = self.font_small.render(
                 f"Score: {int(self.score)}  Best: {self.high_score}  Dist: {dist_m}m",
-                True,
+                self.gfx.mode == "modern",
                 settings.COLOR_WHITE,
             )
-            sub = self.font_small.render("ENTER/R: Restart  ESC: Menu", True, settings.COLOR_UI_ACCENT)
-            surf.blit(txt, txt.get_rect(center=(settings.INTERNAL_WIDTH // 2, 66)))
-            surf.blit(stats, stats.get_rect(center=(settings.INTERNAL_WIDTH // 2, 96)))
-            surf.blit(sub, sub.get_rect(center=(settings.INTERNAL_WIDTH // 2, 120)))
+            sub = self.font_small.render("ENTER/R: Restart  ESC: Menu", self.gfx.mode == "modern", settings.COLOR_UI_ACCENT)
+            surf.blit(txt, txt.get_rect(center=(rw // 2, int(66 * sy))))
+            surf.blit(stats, stats.get_rect(center=(rw // 2, int(96 * sy))))
+            surf.blit(sub, sub.get_rect(center=(rw // 2, int(120 * sy))))
 
-        # Scale logical surface to window
-        scaled = pygame.transform.scale(surf, self.screen.get_size())
-        self.screen.blit(scaled, (0, 0))
+        self.gfx.present(surf, self.screen, dt=1.0 / settings.TARGET_FPS)
         pygame.display.flip()
