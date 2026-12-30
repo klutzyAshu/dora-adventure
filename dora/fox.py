@@ -1,7 +1,7 @@
 """Fox pursuer logic: gap, danger meter, chase speed, reactions, and catch sequence."""
 from __future__ import annotations
 
-import settings
+from dora import settings
 
 
 class Fox:
@@ -24,7 +24,7 @@ class Fox:
         self.catching: bool = False
         self.catch_timer: float = 0.0
         self.catch_complete: bool = False
-        self.base_chase_speed: float = 2.0  # px/s closing rate at Normal before ramp
+        self.base_chase_speed: float = 1.6  # Constant baseline closing rate before 1 km
         self.last_chase_speed: float = 0.0
         self.snarl_triggered: bool = False
         self.just_snarled: bool = False
@@ -91,6 +91,7 @@ class Fox:
         fox_speed_mult: float = 1.0,
         fox_catchup_mult: float = 1.0,
         game_speed_mult: float = 1.0,
+        distance_m: float = 0.0,
     ) -> None:
         self.anim_time += dt
         self.just_snarled = False
@@ -112,8 +113,10 @@ class Fox:
         if self.repellent_timer > 0.0:
             self.repellent_timer = max(0.0, self.repellent_timer - dt)
         else:
-            # Chase speed = (base + 0.3 px/s per second survived), capped at 1.8x scroll speed
-            raw_speed = (self.base_chase_speed * fox_speed_mult + settings.FOX_SURVIVAL_RAMP * elapsed) * game_speed_mult
+            # Constant speed before 1 km (1000 m); gradually increases only after 1 km
+            extra_m = max(0.0, distance_m - settings.FOX_RAMP_START_M)
+            ramp = min(5.5, extra_m * settings.FOX_KM_RAMP)
+            raw_speed = (self.base_chase_speed * fox_speed_mult + ramp) * game_speed_mult
             capped = min(raw_speed, scroll_speed * settings.FOX_SPEED_CAP_RATIO)
             self.last_chase_speed = capped
             self.gap = max(0.0, self.gap - capped * fox_catchup_mult * dt)

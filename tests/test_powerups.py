@@ -1,9 +1,9 @@
 """Unit tests for collectibles, magnet pull, and all 5 power-up timers/effects."""
 import pygame
 
-import settings
-from collectibles import CollectibleManager
-from powerups import PowerUpManager
+from dora import settings
+from dora.collectibles import CollectibleManager
+from dora.powerups import PowerUpManager
 
 
 def test_powerup_activation_replacement_and_expiry() -> None:

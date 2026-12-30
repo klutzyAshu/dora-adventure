@@ -5,13 +5,17 @@ import copy
 from pathlib import Path
 from typing import Any, Dict
 
-import settings
-from keybinding_manager import KeybindingManager
-from save_system import atomic_write_json, safe_load_json
+from dora import settings
+from dora.keybinding_manager import KeybindingManager
+from dora.save_system import atomic_write_json, safe_load_json
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "graphics": {
         "mode": "retro8",
+        "player_model": "dora",
+        "mc_skin": "dora_mc",
+        "mc_overlay": True,
+        "mc_arm_model": "auto",
         "crt": False,
         "scanline_intensity": 45,
         "pixel_perfect": True,
@@ -92,6 +96,12 @@ def _merge_defaults(raw: Dict[str, Any] | None) -> Dict[str, Any]:
     # Validate enums and ranges
     if result["graphics"]["mode"] not in ("retro8", "classic16", "modern"):
         result["graphics"]["mode"] = "retro8"
+    if result["graphics"]["player_model"] not in ("dora", "minecraft"):
+        result["graphics"]["player_model"] = "dora"
+    if not str(result["graphics"]["mc_skin"]).strip():
+        result["graphics"]["mc_skin"] = "dora_mc"
+    if result["graphics"]["mc_arm_model"] not in ("auto", "classic", "slim"):
+        result["graphics"]["mc_arm_model"] = "auto"
     if result["gameplay"]["difficulty"] not in settings.DIFFICULTIES:
         result["gameplay"]["difficulty"] = "normal"
     if result["gameplay"]["game_speed"] not in settings.GAME_SPEEDS:

@@ -1,6 +1,6 @@
 """Unit tests for Fox gap, danger meter, reactions, repellent, and catch logic."""
-import settings
-from fox import Fox
+from dora import settings
+from dora.fox import Fox
 
 
 def test_fox_danger_bounds() -> None:

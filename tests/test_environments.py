@@ -6,10 +6,10 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
-from background import BackgroundRenderer
-from graphics_manager import GraphicsManager
-from particles import ParticlePool
-from stages import STAGES
+from dora.background import BackgroundRenderer
+from dora.graphics_manager import GraphicsManager
+from dora.particles import ParticlePool
+from dora.stages import STAGES
 
 
 def test_all_stages_all_graphics_modes_render() -> None:

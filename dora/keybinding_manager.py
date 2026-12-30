@@ -5,12 +5,13 @@ from typing import Dict, List, Optional, Tuple
 
 import pygame
 
-ACTIONS: Tuple[str, ...] = ("jump", "slide", "left", "right", "pause", "restart")
+ACTIONS: Tuple[str, ...] = ("jump", "slide", "left", "right", "boost", "pause", "restart")
 ACTION_LABELS: Dict[str, str] = {
     "jump": "Jump",
     "slide": "Slide",
     "left": "Lane Up (Left)",
     "right": "Lane Down (Right)",
+    "boost": "Special Boost",
     "pause": "Pause",
     "restart": "Restart",
 }
@@ -21,6 +22,7 @@ LAYOUTS: Dict[str, Dict[str, int]] = {
         "slide": pygame.K_s,
         "left": pygame.K_a,
         "right": pygame.K_d,
+        "boost": pygame.K_e,
         "pause": pygame.K_ESCAPE,
         "restart": pygame.K_r,
     },
@@ -29,6 +31,7 @@ LAYOUTS: Dict[str, Dict[str, int]] = {
         "slide": pygame.K_DOWN,
         "left": pygame.K_LEFT,
         "right": pygame.K_RIGHT,
+        "boost": pygame.K_e,
         "pause": pygame.K_ESCAPE,
         "restart": pygame.K_r,
     },
@@ -113,6 +116,7 @@ class KeybindingManager:
             f"Jump:{self.get_key_name('jump')} "
             f"Slide:{self.get_key_name('slide')} "
             f"Lanes:{self.get_key_name('left')}/{self.get_key_name('right')} "
+            f"Boost:{self.get_key_name('boost')} "
             f"Pause:{self.get_key_name('pause')}"
         )
 

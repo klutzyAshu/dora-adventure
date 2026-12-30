@@ -2,10 +2,10 @@
 import json
 from pathlib import Path
 
-from audio import STAGE_MELODIES, AudioManager, _make_wav_bytes, _synth_notes, _synth_sweep
-from save_system import SaveSystem
-from settings_manager import SettingsManager
-from stages import STAGES, stage_for_distance
+from dora.audio import STAGE_MELODIES, AudioManager, _make_wav_bytes, _synth_notes, _synth_sweep
+from dora.save_system import SaveSystem
+from dora.settings_manager import SettingsManager
+from dora.stages import STAGES, stage_for_distance
 
 
 def test_save_system_roundtrip_and_unlocks(tmp_path: Path) -> None:
@@ -18,12 +18,15 @@ def test_save_system_roundtrip_and_unlocks(tmp_path: Path) -> None:
     assert is_record is True
     assert sys1.unlock_stage(1) is True
     assert sys1.unlock_stage(1) is False
+    # All 14 biomes (including the last biome, index 13) must persist properly
+    last_idx = len(STAGES) - 1
+    assert sys1.unlock_stage(last_idx) is True
 
     sys2 = SaveSystem(save_path)
     assert sys2.high_score == 1200
     assert sys2.best_distance == 450.0
     assert sys2.total_coins == 25
-    assert sys2.unlocked_stages == [0, 1]
+    assert sys2.unlocked_stages == [0, 1, last_idx]
 
     # Lower score does not overwrite high score, coins accumulate
     assert sys2.record_run(score=300, distance_m=100.0, coins=10) is False
@@ -47,19 +50,22 @@ def test_save_system_corrupt_json_backup(tmp_path: Path) -> None:
 
 
 def test_stage_progression_and_looping() -> None:
+    from dora.stages import LOOP_SEGMENT_M, LOOP_START_DISTANCE_M
+
     for s in STAGES:
         idx, loop_cnt, mult = stage_for_distance(s.unlock_m + 1.0)
         assert idx == s.index
         assert loop_cnt == 0
         assert mult == s.difficulty_mult
 
-    # After stage 6 (3700m+), loops stages 2..6 (indices 1..5) with +10% per loop
-    idx, loop_cnt, mult = stage_for_distance(3700.0 + 10.0)
+    # After all 14 biomes (5000m+), loops biomes 2..14 (indices 1..13) with +10% per loop
+    idx, loop_cnt, mult = stage_for_distance(LOOP_START_DISTANCE_M + 10.0)
     assert idx == 1
     assert loop_cnt == 1
     assert abs(mult - STAGES[1].difficulty_mult * 1.10) < 1e-6
 
-    idx2, loop_cnt2, mult2 = stage_for_distance(3700.0 + 600.0 * 5 + 10.0)
+    loop_len = LOOP_SEGMENT_M * (len(STAGES) - 1)
+    idx2, loop_cnt2, mult2 = stage_for_distance(LOOP_START_DISTANCE_M + loop_len + 10.0)
     assert idx2 == 1
     assert loop_cnt2 == 2
     assert abs(mult2 - STAGES[1].difficulty_mult * 1.20) < 1e-6

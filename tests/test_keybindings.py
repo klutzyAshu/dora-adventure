@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pygame
 
-from keybinding_manager import KeybindingManager
-from player import Player
-from settings_manager import SettingsManager
+from dora.keybinding_manager import KeybindingManager
+from dora.player import Player
+from dora.settings_manager import SettingsManager
 
 
 def test_layouts_and_simultaneous_presses() -> None:
@@ -74,6 +74,6 @@ def test_custom_bindings_persist_across_restart(tmp_path: Path) -> None:
 
 
 def test_player_has_no_hardcoded_keys() -> None:
-    src = Path(__file__).resolve().parent.parent.joinpath("player.py").read_text(encoding="utf-8")
+    src = Path(__file__).resolve().parent.parent.joinpath("dora", "player.py").read_text(encoding="utf-8")
     assert "pygame.K_" not in src
     assert "key.get_pressed" not in src

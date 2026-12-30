@@ -5,7 +5,7 @@ from typing import Optional, Tuple
 
 import pygame
 
-import settings
+from dora import settings
 
 
 class GraphicsManager:
@@ -25,6 +25,8 @@ class GraphicsManager:
         self._render_size: Tuple[int, int] = (0, 0)
         self._scanline_cache: Optional[pygame.Surface] = None
         self._scanline_key: Tuple[int, int, int] = (0, 0, -1)
+        self._flicker_cache: dict[Tuple[int, int, int], pygame.Surface] = {}
+        self._brightness_cache: dict[Tuple[int, int, Tuple[int, int, int, int]], pygame.Surface] = {}
         self._time: float = 0.0
 
     def set_mode(self, mode: str) -> None:
@@ -65,17 +67,10 @@ class GraphicsManager:
         if (ren_w, ren_h) == (win_w, win_h):
             screen.blit(render_surf, (sx, sy))
         elif settings.GRAPHICS_MODES[self.mode]["nearest"]:
-            if self.pixel_perfect:
-                scale = max(1, min(win_w // ren_w, win_h // ren_h))
-                tw, th = ren_w * scale, ren_h * scale
-                ox = (win_w - tw) // 2 + sx
-                oy = (win_h - th) // 2 + sy
-                screen.fill(settings.COLOR_BLACK)
-                scaled = pygame.transform.scale(render_surf, (tw, th))
-                screen.blit(scaled, (ox, oy))
-            else:
-                scaled = pygame.transform.scale(render_surf, (win_w, win_h))
-                screen.blit(scaled, (sx, sy))
+            # Always cover the entire window cleanly with crisp nearest-neighbor scaling
+            # so there are never black pillarbox/letterbox gaps on any resolution.
+            scaled = pygame.transform.scale(render_surf, (win_w, win_h))
+            screen.blit(scaled, (sx, sy))
         else:
             scaled = pygame.transform.smoothscale(render_surf, (win_w, win_h))
             screen.blit(scaled, (sx, sy))
@@ -84,18 +79,22 @@ class GraphicsManager:
         if self.mode == "retro8" and self.crt_enabled and self.scanline_intensity > 0.01:
             self._apply_crt(screen, reduced_motion)
 
-        # Brightness adjustment overlay
+        # Brightness adjustment overlay (cached — zero per-frame alloc)
         if abs(brightness - 1.0) > 0.02:
             if brightness < 1.0:
                 alpha = int(max(0, min(180, (1.0 - brightness) * 200)))
-                dim = pygame.Surface((win_w, win_h), pygame.SRCALPHA)
-                dim.fill((0, 0, 0, alpha))
-                screen.blit(dim, (0, 0))
+                rgba = (0, 0, 0, alpha)
             else:
                 alpha = int(max(0, min(90, (brightness - 1.0) * 90)))
-                bright = pygame.Surface((win_w, win_h), pygame.SRCALPHA)
-                bright.fill((255, 255, 240, alpha))
-                screen.blit(bright, (0, 0))
+                rgba = (255, 255, 240, alpha)
+            bkey = (win_w, win_h, rgba)
+            tint = self._brightness_cache.get(bkey)
+            if tint is None:
+                tint = pygame.Surface((win_w, win_h), pygame.SRCALPHA)
+                tint.fill(rgba)
+                if len(self._brightness_cache) < 16:
+                    self._brightness_cache[bkey] = tint
+            screen.blit(tint, (0, 0))
 
     def _apply_crt(self, screen: pygame.Surface, reduced_motion: bool) -> None:
         win_w, win_h = screen.get_size()
@@ -110,6 +109,11 @@ class GraphicsManager:
         screen.blit(self._scanline_cache, (0, 0))
         if self.flicker_enabled and not reduced_motion:
             flick = int(12 * (0.5 + 0.5 * (int(self._time * 30) % 2)))
-            veil = pygame.Surface((win_w, win_h), pygame.SRCALPHA)
-            veil.fill((255, 255, 255, flick))
+            fkey = (win_w, win_h, flick)
+            veil = self._flicker_cache.get(fkey)
+            if veil is None:
+                veil = pygame.Surface((win_w, win_h), pygame.SRCALPHA)
+                veil.fill((255, 255, 255, flick))
+                if len(self._flicker_cache) < 8:
+                    self._flicker_cache[fkey] = veil
             screen.blit(veil, (0, 0))

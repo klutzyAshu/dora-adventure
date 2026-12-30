@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 
 GAME_TITLE = "Dora's Adventure - The Endless Escape"
+GAME_VERSION = "1.0.0"
 
-# Paths
-BASE_DIR = Path(__file__).resolve().parent
+# Paths (repo root sits one level above the dora/ package)
+BASE_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = BASE_DIR / "assets"
+SKINS_DIR = ASSETS_DIR / "skins"
 DATA_DIR = BASE_DIR / "data"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 SAVE_PATH = DATA_DIR / "save.json"
@@ -22,13 +24,13 @@ DEFAULT_WINDOW_WIDTH = 960
 DEFAULT_WINDOW_HEIGHT = 540
 TARGET_FPS = 60
 
-# Three-lane track geometry in logical pixels
+# Two-lane track geometry in logical pixels
 HORIZON_Y = 104
 PATH_TOP_Y = 108
 PATH_BOTTOM_Y = 178
-LANE_Y = (122, 144, 166)  # Top, Middle, Bottom ground baseline Y
-NUM_LANES = 3
-LANE_SWITCH_TIME = 0.12  # seconds
+LANE_Y = (132, 158)  # Top, Bottom ground baseline Y
+NUM_LANES = 2
+LANE_SWITCH_TIME = 0.11  # seconds
 
 # Player physics (logical pixels)
 PLAYER_SCREEN_X = 92.0
@@ -43,50 +45,64 @@ HIT_STUN_TIME = 0.45
 LAND_TIME = 0.12
 INVULN_AFTER_HIT = 1.0
 
-# Speed and distance
+# Speed and distance (calm start, gradual comfortable ramp — never frantic!)
 PIXELS_PER_METER = 10.0
-SPEED_RAMP_PER_SEC = 4.0
-MAX_SCROLL_SPEED = 260.0
-STAGE_SPEED_BONUS = 0.05
+SPEED_RAMP_PER_SEC = 1.35
+MAX_SCROLL_SPEED = 182.0
+STAGE_SPEED_BONUS = 0.018
 
-# Fox parameters
+# Random biome switching & seamless crossfade blending (no gameplay pause/slowdown)
+BIOME_SEGMENT_M = 350.0
+BIOME_BLEND_DURATION = 2.2
+BIOME_SLOWDOWN_DURATION = 0.0
+BIOME_SLOWDOWN_MIN_MULT = 1.0
+
+# Fox parameters (constant speed before 1 km; gradual ramp after 1 km!)
 FOX_MAX_GAP = 400.0
-FOX_START_GAP = 220.0
-FOX_HIT_PENALTY = 90.0
+FOX_START_GAP = 270.0
+FOX_HIT_PENALTY = 70.0
 FOX_CLEAN_RUN_INTERVAL = 5.0
 FOX_CLEAN_RUN_RECOVERY = 30.0
-FOX_SURVIVAL_RAMP = 0.3
+FOX_RAMP_START_M = 1000.0
+FOX_KM_RAMP = 0.0022
+FOX_SURVIVAL_RAMP = 0.04  # kept for legacy reference
 FOX_SPEED_CAP_RATIO = 1.8
 FOX_SNARL_GAP = 60.0
 FOX_CATCH_ANIM_TIME = 1.2
 
+# Special Boost (charged by collecting coins without spending them!)
+SPECIAL_BOOST_COINS = 20
+SPECIAL_BOOST_DURATION = 5.0
+SPECIAL_BOOST_SPEED_MULT = 1.42
+SPECIAL_BOOST_PUSHBACK = 120.0
+
 # Obstacles & fairness
-SPAWN_WINDOW_SECONDS = 1.5
-MIN_SAME_LANE_GAP = 220.0
-MIN_LANDING_GAP = 180.0
+SPAWN_WINDOW_SECONDS = 1.75
+MIN_SAME_LANE_GAP = 240.0
+MIN_LANDING_GAP = 195.0
 
 # Difficulty definitions (Section 4.2)
 DIFFICULTIES = {
     "easy": {
         "label": "Easy",
-        "gap_multiplier": 1.4,
-        "fox_speed_mult": 0.8,
-        "fox_catchup_mult": 0.5,
-        "start_speed": 100.0,
+        "gap_multiplier": 1.55,
+        "fox_speed_mult": 0.78,
+        "fox_catchup_mult": 0.45,
+        "start_speed": 86.0,
     },
     "normal": {
         "label": "Normal",
-        "gap_multiplier": 1.0,
-        "fox_speed_mult": 1.0,
-        "fox_catchup_mult": 1.0,
-        "start_speed": 120.0,
+        "gap_multiplier": 1.15,
+        "fox_speed_mult": 0.96,
+        "fox_catchup_mult": 0.90,
+        "start_speed": 102.0,
     },
     "hard": {
         "label": "Hard",
-        "gap_multiplier": 0.75,
-        "fox_speed_mult": 1.25,
-        "fox_catchup_mult": 1.5,
-        "start_speed": 140.0,
+        "gap_multiplier": 0.85,
+        "fox_speed_mult": 1.18,
+        "fox_catchup_mult": 1.35,
+        "start_speed": 118.0,
     },
 }
 
@@ -132,8 +148,9 @@ COLOR_UI_BORDER = (220, 224, 240)
 COLOR_UI_ACCENT = (250, 208, 72)
 
 # Power-ups
-POWERUP_SPAWN_INTERVAL = 25.0
-POWERUP_TYPES = ("speed_boost", "shield", "coin_magnet", "fox_repellent", "double_coins")
+POWERUP_SPAWN_INTERVAL = 12.0
+POWERUP_FIRST_SPAWN_DELAY = 5.0
+POWERUP_TYPES = ("speed_boost", "shield", "skateboard", "coin_magnet", "fox_repellent", "double_coins")
 POWERUP_DEFS = {
     "speed_boost": {
         "label": "Speed Boost",
@@ -146,6 +163,12 @@ POWERUP_DEFS = {
         "duration": 15.0,
         "color": (72, 224, 240),
         "sound": "powerup_chime",
+    },
+    "skateboard": {
+        "label": "Skateboard",
+        "duration": 12.0,
+        "color": (64, 224, 168),
+        "sound": "powerup_whoosh",
     },
     "coin_magnet": {
         "label": "Coin Magnet",
@@ -170,13 +193,22 @@ POWERUP_DEFS = {
 # Asset directories ensured optionally
 ASSET_SUBDIRS = (
     "characters",
+    "skins",
     "fox",
     "backgrounds/jungle",
     "backgrounds/plains",
     "backgrounds/cherry",
+    "backgrounds/desert",
     "backgrounds/swamp",
+    "backgrounds/taiga",
+    "backgrounds/badlands",
+    "backgrounds/savanna",
     "backgrounds/village",
+    "backgrounds/nether",
+    "backgrounds/lush_caves",
     "backgrounds/midnight",
+    "backgrounds/ice_spikes",
+    "backgrounds/the_end",
     "obstacles",
     "collectibles",
     "powerups",

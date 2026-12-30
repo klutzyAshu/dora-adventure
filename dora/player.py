@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pygame
 
-import settings
+from dora import settings
 
 
 class Player:

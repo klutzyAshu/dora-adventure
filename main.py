@@ -5,7 +5,7 @@ import argparse
 import os
 import sys
 
-import settings
+from dora import settings
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -35,13 +35,15 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
     import pygame
-    from game import Game
+    from dora.game import Game
 
     settings.ensure_directories()
     pygame.init()
     try:
+        disp_flags = 0 if args.smoke_test else pygame.RESIZABLE
         screen = pygame.display.set_mode(
-            (settings.DEFAULT_WINDOW_WIDTH, settings.DEFAULT_WINDOW_HEIGHT)
+            (settings.DEFAULT_WINDOW_WIDTH, settings.DEFAULT_WINDOW_HEIGHT),
+            disp_flags,
         )
         pygame.display.set_caption(settings.GAME_TITLE)
         clock = pygame.time.Clock()

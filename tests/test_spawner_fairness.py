@@ -1,9 +1,9 @@
 """Fairness verification test: 10,000 spawn windows across all stages and difficulties."""
 import random
 
-import settings
-from obstacles import ObstacleSpawner, window_has_safe_path
-from stages import STAGES
+from dora import settings
+from dora.obstacles import ObstacleSpawner, window_has_safe_path
+from dora.stages import STAGES
 
 
 def test_spawner_fairness_10000_windows() -> None:

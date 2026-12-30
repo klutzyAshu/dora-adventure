@@ -6,9 +6,9 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
-import settings
-from keybinding_manager import KeybindingManager
-from player import Player
+from dora import settings
+from dora.keybinding_manager import KeybindingManager
+from dora.player import Player
 
 
 def _tap(mgr: KeybindingManager, action: str) -> None:

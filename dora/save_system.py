@@ -8,7 +8,8 @@ import shutil
 from pathlib import Path
 from typing import Dict, List
 
-import settings
+from dora import settings
+from dora.stages import STAGES
 
 logger = logging.getLogger(__name__)
 
@@ -83,7 +84,11 @@ class SaveSystem:
 
         raw_stages = data.get("unlocked_stages", [0])
         if isinstance(raw_stages, list):
-            cleaned = sorted({int(s) for s in raw_stages if isinstance(s, (int, float)) and 0 <= int(s) < 6})
+            max_stages = len(STAGES)
+            cleaned = sorted({
+                int(s) for s in raw_stages
+                if isinstance(s, (int, float)) and not isinstance(s, bool) and 0 <= int(s) < max_stages
+            })
             self.unlocked_stages = cleaned if 0 in cleaned else [0] + cleaned
         else:
             self.unlocked_stages = [0]
@@ -106,7 +111,7 @@ class SaveSystem:
         atomic_write_json(self.path, self.to_dict())
 
     def unlock_stage(self, stage_index: int) -> bool:
-        if 0 <= stage_index < 6 and stage_index not in self.unlocked_stages:
+        if 0 <= stage_index < len(STAGES) and stage_index not in self.unlocked_stages:
             self.unlocked_stages.append(stage_index)
             self.unlocked_stages.sort()
             self.save()

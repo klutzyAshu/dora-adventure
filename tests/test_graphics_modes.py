@@ -6,8 +6,8 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
 
-from game import Game
-from settings_manager import SettingsManager
+from dora.game import Game
+from dora.settings_manager import SettingsManager
 
 
 def test_mid_run_graphics_mode_switching_and_crt(tmp_path) -> None:

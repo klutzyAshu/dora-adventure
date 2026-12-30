@@ -7,18 +7,20 @@ from typing import Dict, List, Optional, Tuple
 
 import pygame
 
-import settings
-from stages import STAGES, StageDef
+from dora import settings
+from dora.stages import STAGES, StageDef
 
 
 # Canonical specs: (width, height, escape_action, elevated, color)
 OBSTACLE_SPECS: Dict[str, Tuple[int, int, str, bool, Tuple[int, int, int]]] = {
     "log": (18, 12, "jump", False, (128, 78, 38)),
+    "fallen_tree": (26, 14, "jump", False, (112, 70, 38)),
     "rock": (16, 14, "jump", False, (118, 124, 134)),
     "branch": (22, 16, "slide", True, (104, 68, 34)),
     "fence": (20, 14, "jump", False, (164, 114, 58)),
     "haystack": (18, 15, "jump", False, (224, 182, 62)),
     "cart": (22, 15, "jump", False, (148, 86, 44)),
+    "cactus": (18, 20, "jump", False, (58, 152, 72)),
     "root": (18, 12, "jump", False, (124, 72, 82)),
     "floating_platform": (24, 14, "slide", True, (224, 136, 178)),
     "water_pit": (26, 8, "lane", False, (48, 128, 172)),
@@ -26,8 +28,23 @@ OBSTACLE_SPECS: Dict[str, Tuple[int, int, str, bool, Tuple[int, int, int]]] = {
     "broken_bridge": (20, 11, "jump", False, (108, 82, 56)),
     "barrel": (15, 14, "jump", False, (138, 84, 42)),
     "crate": (16, 14, "jump", False, (168, 118, 66)),
-    "fallen_branch": (20, 12, "jump", False, (76, 64, 96)),
+    "fallen_branch": (22, 13, "jump", False, (76, 64, 96)),
     "shadow": (22, 17, "slide", True, (36, 26, 68)),
+    # Minecraft biome-specific obstacles
+    "bamboo_cluster": (18, 22, "jump", False, (84, 168, 62)),
+    "sandstone_block": (18, 15, "jump", False, (224, 188, 114)),
+    "snow_drift": (22, 12, "jump", False, (228, 240, 250)),
+    "ice_spike": (16, 20, "jump", False, (108, 202, 244)),
+    "terracotta_pillar": (18, 19, "jump", False, (186, 88, 54)),
+    "acacia_log": (20, 12, "jump", False, (112, 102, 92)),
+    "nether_brick": (18, 18, "jump", False, (68, 28, 36)),
+    "magma_block": (18, 14, "jump", False, (124, 42, 26)),
+    "lava_pool": (26, 8, "lane", False, (248, 112, 24)),
+    "dripstone": (18, 16, "slide", True, (132, 104, 86)),
+    "glow_vine": (18, 16, "slide", True, (68, 148, 72)),
+    "frozen_icicle": (20, 16, "slide", True, (152, 224, 252)),
+    "end_crystal": (18, 21, "jump", False, (216, 102, 252)),
+    "shulker_box": (16, 15, "jump", False, (152, 102, 168)),
 }
 
 
@@ -50,7 +67,7 @@ class Obstacle:
         if self.elevated:
             bottom = base_y - 10
             top = bottom - self.height
-        elif self.kind == "water_pit":
+        elif self.kind in ("water_pit", "lava_pool"):
             bottom = base_y + 2
             top = base_y - self.height + 2
         else:
@@ -72,7 +89,7 @@ def window_has_safe_path(
     """Verify mathematically that a spawn window has at least one fair safe path.
 
     Rules verified:
-    1. Never block all 3 lanes with `lane`-only hazards (water_pit / poison_plant).
+    1. Never block all lanes with `lane`-only hazards (water_pit / poison_plant / lava_pool).
     2. At least one lane is either completely clear OR contains only jump/slide obstacles
        spaced by >= `min_same_lane_gap` (same escape) and >= `min_landing_gap` (jump landing).
     3. Every obstacle in the window that requires `lane` change leaves at least one lane clear
@@ -81,7 +98,7 @@ def window_has_safe_path(
     if not window_obstacles:
         return True
 
-    by_lane: List[List[Obstacle]] = [[], [], []]
+    by_lane: List[List[Obstacle]] = [[] for _ in range(settings.NUM_LANES)]
     for obs in window_obstacles:
         by_lane[obs.lane].append(obs)
     for lane_obs in by_lane:
@@ -127,15 +144,14 @@ def window_has_safe_path(
 
 
 class ObstacleSpawner:
-    """Fair, stage-weighted, pattern-based obstacle spawner."""
+    """Fair, stage-weighted, pattern-based obstacle spawner with smooth pacing."""
 
     def __init__(self, rng: Optional[random.Random] = None) -> None:
         self.rng = rng or random.Random()
         self.obstacles: List[Obstacle] = []
         self.distance_since_spawn: float = 0.0
-        self.next_spawn_gap: float = 170.0
-        self.last_lane_escape_x: Dict[Tuple[int, str], float] = {}
-        self.last_lane_jump_end_x: Dict[int, float] = {}
+        self.next_spawn_gap: float = 210.0
+        self.windows_spawned: int = 0
         self.world_x: float = 0.0
         self.last_window_safe_lane: int = 1
         self.last_spawn_x: float = 0.0
@@ -143,9 +159,8 @@ class ObstacleSpawner:
     def reset(self) -> None:
         self.obstacles.clear()
         self.distance_since_spawn = 0.0
-        self.next_spawn_gap = 170.0
-        self.last_lane_escape_x.clear()
-        self.last_lane_jump_end_x.clear()
+        self.next_spawn_gap = 210.0
+        self.windows_spawned = 0
         self.world_x = 0.0
         self.last_window_safe_lane = 1
         self.last_spawn_x = 0.0
@@ -169,13 +184,31 @@ class ObstacleSpawner:
         self.distance_since_spawn += move
         if self.distance_since_spawn >= self.next_spawn_gap:
             self.distance_since_spawn = 0.0
-            spawn_x = float(settings.INTERNAL_WIDTH + 28)
+            spawn_x = float(settings.INTERNAL_WIDTH + 32)
             spawned = self.generate_window(spawn_x, scroll_speed, gap_multiplier, stage)
+            # Enforce cross-window clearance against existing tail obstacles on the track
+            min_cross_gap = max(settings.MIN_LANDING_GAP * 0.72, 145.0 * gap_multiplier)
+            filtered: List[Obstacle] = []
+            for obs in spawned:
+                too_close = any(
+                    ex.lane == obs.lane and (obs.x - (ex.x + ex.width)) < min_cross_gap
+                    for ex in self.obstacles
+                )
+                if not too_close:
+                    filtered.append(obs)
+            if not filtered and spawned:
+                # Place one guaranteed readable obstacle shifted slightly further right
+                lead = spawned[0]
+                lead.x = max(lead.x, spawn_x + 48.0)
+                filtered = [lead]
+            spawned = filtered
             self.obstacles.extend(spawned)
-            # Space next window cleanly honoring both landing and same-lane rules
-            base_window = scroll_speed * settings.SPAWN_WINDOW_SECONDS * 0.65
-            min_gap = max(settings.MIN_LANDING_GAP, settings.MIN_SAME_LANE_GAP * gap_multiplier)
-            self.next_spawn_gap = max(min_gap, base_window) * self.rng.uniform(0.95, 1.18)
+            self.windows_spawned += 1
+
+            # Generous, comfortable spacing between consecutive patterns
+            base_window = scroll_speed * settings.SPAWN_WINDOW_SECONDS * 0.85
+            min_gap = max(settings.MIN_LANDING_GAP, settings.MIN_SAME_LANE_GAP * gap_multiplier * 0.82)
+            self.next_spawn_gap = max(min_gap, base_window) * self.rng.uniform(0.96, 1.24)
         return spawned
 
     def _pick_by_escape(self, stage: StageDef, escape: str) -> str:
@@ -201,11 +234,19 @@ class ObstacleSpawner:
         gap_multiplier: float,
         stage: StageDef,
     ) -> List[Obstacle]:
-        """Generate one fair ~1.5s pattern window guaranteed to pass `window_has_safe_path`."""
-        pattern = self._pick_pattern(stage)
+        """Generate one fair, well-spaced pattern window guaranteed to pass `window_has_safe_path`."""
+        # Ease players in gently during the first 3 spawn windows of a run
+        if self.windows_spawned < 3 and self.world_x > 0.0:
+            pattern = "single"
+        else:
+            pattern = self._pick_pattern(stage)
         min_same = settings.MIN_SAME_LANE_GAP * gap_multiplier
         min_land = settings.MIN_LANDING_GAP
-        safe_lane = self.rng.randrange(settings.NUM_LANES)
+        # Alternate safe lane smoothly so the player gets a pleasant zig-zag rhythm
+        if self.rng.random() < 0.72:
+            safe_lane = (self.last_window_safe_lane + 1) % settings.NUM_LANES
+        else:
+            safe_lane = self.rng.randrange(settings.NUM_LANES)
         result: List[Obstacle] = []
 
         if pattern == "single":
@@ -214,37 +255,42 @@ class ObstacleSpawner:
             result.append(make_obstacle(kind, lane, spawn_x))
 
         elif pattern == "double":
-            for lane in range(settings.NUM_LANES):
-                if lane == safe_lane:
-                    continue
+            for i, lane in enumerate(l for l in range(settings.NUM_LANES) if l != safe_lane):
                 kind = self.rng.choice(stage.obstacles)
-                result.append(make_obstacle(kind, lane, spawn_x))
+                result.append(make_obstacle(kind, lane, spawn_x + i * 28.0))
 
         elif pattern == "jump_row":
-            lanes = [0, 1, 2] if self.rng.random() < 0.35 else [l for l in range(3) if l != safe_lane]
-            for lane in lanes:
+            both = self.rng.random() < 0.25
+            lanes = list(range(settings.NUM_LANES)) if both else [l for l in range(settings.NUM_LANES) if l != safe_lane]
+            for i, lane in enumerate(lanes):
                 kind = self._pick_by_escape(stage, "jump")
-                result.append(make_obstacle(kind, lane, spawn_x))
+                # Slight stagger keeps silhouette readable on 2-lane jump rows
+                stagger = 0.0 if (not both or i == 0) else 6.0
+                result.append(make_obstacle(kind, lane, spawn_x + stagger))
 
         elif pattern == "slide_row":
-            lanes = [0, 1, 2] if self.rng.random() < 0.35 else [l for l in range(3) if l != safe_lane]
-            for lane in lanes:
+            both = self.rng.random() < 0.25
+            lanes = list(range(settings.NUM_LANES)) if both else [l for l in range(settings.NUM_LANES) if l != safe_lane]
+            for i, lane in enumerate(lanes):
                 kind = self._pick_by_escape(stage, "slide")
-                result.append(make_obstacle(kind, lane, spawn_x))
+                stagger = 0.0 if (not both or i == 0) else 6.0
+                result.append(make_obstacle(kind, lane, spawn_x + stagger))
 
         elif pattern == "lane_hazard":
-            hazard_lanes = [l for l in range(3) if l != safe_lane]
-            count = self.rng.choice([1, 2])
+            hazard_lanes = [l for l in range(settings.NUM_LANES) if l != safe_lane]
+            max_cnt = max(1, len(hazard_lanes))
+            count = self.rng.randint(1, max_cnt)
             for lane in self.rng.sample(hazard_lanes, k=count):
                 kind = self._pick_by_escape(stage, "lane")
                 result.append(make_obstacle(kind, lane, spawn_x))
 
         else:  # "mixed"
-            other_lanes = [l for l in range(3) if l != safe_lane]
+            other_lanes = [l for l in range(settings.NUM_LANES) if l != safe_lane]
             self.rng.shuffle(other_lanes)
-            result.append(make_obstacle(self._pick_by_escape(stage, "jump"), other_lanes[0], spawn_x))
+            if other_lanes:
+                result.append(make_obstacle(self._pick_by_escape(stage, "jump"), other_lanes[0], spawn_x))
             if len(other_lanes) > 1:
-                result.append(make_obstacle(self._pick_by_escape(stage, "slide"), other_lanes[1], spawn_x))
+                result.append(make_obstacle(self._pick_by_escape(stage, "slide"), other_lanes[1], spawn_x + 42.0))
 
         # Final safety guarantee: never emit an unfair window
         if not window_has_safe_path(result, min_same, min_land):
